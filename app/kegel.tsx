@@ -1,9 +1,12 @@
 import type { KegelExerciseConfig } from "@/components/KegelExerciseSelector";
 import KegelExerciseSelector from "@/components/KegelExerciseSelector";
 import KegelExerciseSession from "@/components/KegelExerciseSession";
+import SittingKegelExerciseSession from "@/components/SittingKegelExerciseSession";
+import StandingKegelExerciseSession from "@/components/StandingKegelExerciseSession";
 import { PostureType } from "@/types/types";
+import { useFocusEffect } from "@react-navigation/native";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
 
 type PageState = "home" | "exercise";
@@ -33,7 +36,24 @@ export default function KegelPage() {
     router.back();
   };
 
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        setShowSelector(false);
+        setPageState("home");
+        setExerciseConfig(null);
+      };
+    }, []),
+  );
+
   if (pageState === "exercise" && exerciseConfig) {
+    const SessionComponent =
+      exerciseConfig.type === PostureType.STANDING
+        ? StandingKegelExerciseSession
+        : exerciseConfig.type === PostureType.SITTING
+          ? SittingKegelExerciseSession
+          : KegelExerciseSession;
+
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.sessionHeader}>
@@ -41,7 +61,7 @@ export default function KegelPage() {
             <Text style={styles.closeButtonText}>✕</Text>
           </Pressable>
         </View>
-        <KegelExerciseSession
+        <SessionComponent
           type={exerciseConfig.type}
           sets={exerciseConfig.sets}
           reps={exerciseConfig.reps}

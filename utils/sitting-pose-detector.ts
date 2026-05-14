@@ -1,12 +1,12 @@
 import {
-    BodyPartIndex,
-    KeyPoint,
-    Pose,
-    SittingPostureResult,
+  BodyPartIndex,
+  KeyPoint,
+  Pose,
+  SittingPostureResult,
 } from "@/types/types";
 import {
-    arePointsVisible,
-    calculateAngle
+  arePointsVisible,
+  calculateAngle
 } from "./geometry";
 
 /**
@@ -90,21 +90,31 @@ export function detectSittingPosture(pose: Pose): SittingPostureResult {
   const shoulderY = ((leftShoulder?.y || 0) + (rightShoulder?.y || 0)) / 2;
   const hipToShoulderDistance = Math.abs(shoulderY - avgHipY);
 
-  // 坐姿判定：臀部在膝蓋上方，且臀部到膝蓋的距離合理
-  // 即使膝蓋角度較大，只要臀部在膝蓋上方就視為坐姿
-  const isSittingRelationship =
-    hipAboveKnee &&
-    hipToKneeDistance > 0 &&
-    hipToKneeDistance < hipToShoulderDistance * 1.5;
+  // 坐姿判定：臀部大致落在膝蓋上方，且膝蓋不要接近完全伸直
+  // 這樣可以避免站姿因為臀膝位置接近而被誤判成坐姿
+  // 重新測量後放寬判定標準：更寬的膝角、更寬鬆的各項門檻
+  const isBentKnee = avgKneeAngleForDetection >= 65 && avgKneeAngleForDetection <= 160;
+  const hipKneeRatio = hipToShoulderDistance > 0 ? hipToKneeDistance / hipToShoulderDistance : 0;
+  const hipYCheck = avgHipY <= avgKneeY + 0.08;
+  const hipToKneeCheck = hipToKneeDistance > 0.03;
+  const ratioCheck = hipKneeRatio < 1.5;
+  
+  const isSittingRelationship = hipYCheck && hipToKneeCheck && ratioCheck && isBentKnee;
   // 移除嚴格的膝蓋角度限制，改以身體部位空間關係判定
 
-  // 詳細的坐姿檢測診斷日誌
+  // 詳細的坐姿檢測診斷日誌 - 顯示每個條件的判定結果
   console.log("🔍 [坐姿檢測診斷]", {
     臀部在膝蓋上: hipAboveKnee,
+    avgHipY: avgHipY.toFixed(4),
+    avgKneeY: avgKneeY.toFixed(4),
     臀到膝距離: hipToKneeDistance.toFixed(4),
     臀到肩距離: hipToShoulderDistance.toFixed(4),
-    距離比例: (hipToKneeDistance / hipToShoulderDistance).toFixed(3),
+    距離比例: hipKneeRatio.toFixed(3),
     膝蓋角度: avgKneeAngleForDetection.toFixed(1),
+    "臀到膝Δ<=0.08": hipYCheck ? "✓" : "✗",
+    "臀到膝距>0.03": hipToKneeCheck ? "✓" : "✗",
+    "比例<1.5": ratioCheck ? "✓" : "✗",
+    "膝蓋65-160°": isBentKnee ? "✓" : "✗",
     坐姿判定: isSittingRelationship ? "✓ 是坐姿" : "✗ 非坐姿",
   });
 
@@ -163,9 +173,9 @@ export function detectSittingPosture(pose: Pose): SittingPostureResult {
   // 3. 評估臀部位置（是否接觸座位）
   // 通過檢查臀部是否是最低點
   result.scores.hipPositionScore =
-    hipAboveKnee && hipToKneeDistance > 20 ? 0.9 : 0.5;
+    isSittingRelationship ? 0.9 : 0.5;
 
-  if (result.scores.hipPositionScore < 0.7) {
+  if (result.scores.hipPositionScore < 0.65) {
     result.postureFeedback.push("臀部位置不佳，請確保臀部充分接觸座位");
   }
 
@@ -173,9 +183,9 @@ export function detectSittingPosture(pose: Pose): SittingPostureResult {
   const feetBelowHip = avgAnkleY > avgHipY;
   const feetNearGround = avgAnkleY > avgKneeY * 0.95; // 腳踝在膝蓋附近或下方
 
-  result.scores.feetPositionScore = feetBelowHip && feetNearGround ? 0.95 : 0.6;
+  result.scores.feetPositionScore = feetBelowHip && feetNearGround ? 0.95 : 0.65;
 
-  if (result.scores.feetPositionScore < 0.8) {
+  if (result.scores.feetPositionScore < 0.75) {
     result.postureFeedback.push("雙腳位置不佳，請確保雙腳著地");
   }
 
@@ -198,7 +208,7 @@ export function detectSittingPosture(pose: Pose): SittingPostureResult {
       result.scores.feetPositionScore) /
     4;
 
-  result.isProperPosture = overallScore > 0.75;
+  result.isProperPosture = overallScore > 0.7;
 
   if (result.isProperPosture) {
     result.postureFeedback.push("✓ 坐姿良好，請保持這個姿勢");
@@ -227,9 +237,9 @@ export function getPostureSummary(result: SittingPostureResult): string {
 }
 
 /**
- * 檢測坐姿時雙腳是否升直（抬起並伸直雙腿）
- * 條件：1) 腳踝位置高於臀部（Y坐標更小）
- *       2) 膝蓋角度 > 150 度（腿伸直）
+ * 檢測坐姿時小腿是否離地抬起
+ * 條件：1) 腳踝明顯高於初始位置
+ *       2) 膝蓋有適度打開，但不需要整條腿伸直
  */
 export function detectLegStretchInSittingPose(pose: Pose): boolean {
   const leftHip = pose[BodyPartIndex.LEFT_HIP] as KeyPoint | undefined;
@@ -262,12 +272,35 @@ export function detectLegStretchInSittingPose(pose: Pose): boolean {
   const leftKneeAngle = calculateAngle(leftHip, leftKnee, leftAnkle);
   const rightKneeAngle = calculateAngle(rightHip, rightKnee, rightAnkle);
 
-  const ANKLE_LIFT_THRESHOLD = 0.03;
-  const KNEE_ANGLE_THRESHOLD = 150; // 角度大於此值視為伸直
-  const ankleLift = avgHipY - avgAnkleY; // 正值表示腳踝高於臀部
-
+  // 平衡檢測標準：第一次容易觸發但不過於寬鬆，後續保持相對嚴格
+  const ANKLE_LIFT_THRESHOLD = 0.01; // 調整至 1%（原 1.5%，更易觸發）
+  const KNEE_ANGLE_THRESHOLD = 95; // 調整至 95°（原 105°，允許更多膝蓋彎曲）
+  const ankleLift = avgHipY - avgAnkleY; // 正值表示腳踝相對臀部往上
+  // 改為：若偵測到即時的小腿上抬位移（相較於上一幀），或達到較低的絕對抬起門檻，即視為小腿有提起變化
+  // 使用模組級別的變數保存上一幀的平均腳踝 Y
   // debug log
   console.log("[SittingLegStretch] ankleLift=", ankleLift.toFixed(4), "leftKnee=", leftKneeAngle.toFixed(1), "rightKnee=", rightKneeAngle.toFixed(1));
 
-  return ankleLift > ANKLE_LIFT_THRESHOLD && leftKneeAngle > KNEE_ANGLE_THRESHOLD && rightKneeAngle > KNEE_ANGLE_THRESHOLD;
+  // 動態位移門檻：只要腳踝 Y 有往上移動超過此值就視為抬起（數值需依 camera scaling 調整）
+  const ANKLE_DELTA_THRESHOLD = 0.004; // 調整至 0.4%（原 0.6%，更敏感）
+
+  // prevAvgAnkleY 存放上一幀的平均腳踝 Y（模組級別）
+  if (typeof (detectLegStretchInSittingPose as any).prevAvgAnkleY === "undefined") {
+    (detectLegStretchInSittingPose as any).prevAvgAnkleY = null as number | null;
+  }
+
+  const prevAvgAnkleY = (detectLegStretchInSittingPose as any).prevAvgAnkleY as number | null;
+  const delta = prevAvgAnkleY !== null ? prevAvgAnkleY - avgAnkleY : 0; // 正值表示腳踝往上移
+
+  // 更新 prev 值供下一幀使用
+  (detectLegStretchInSittingPose as any).prevAvgAnkleY = avgAnkleY;
+
+  // 若偵測到瞬間位移（delta 超過門檻）就回傳 true
+  if (delta > ANKLE_DELTA_THRESHOLD) {
+    return true;
+  }
+
+  // 否則，保留原本的絕對抬起判定作為後備，兩側膝蓋角度都需符合要求
+  const kneeAngleOk = leftKneeAngle > KNEE_ANGLE_THRESHOLD && rightKneeAngle > KNEE_ANGLE_THRESHOLD;
+  return ankleLift > ANKLE_LIFT_THRESHOLD && kneeAngleOk;
 }

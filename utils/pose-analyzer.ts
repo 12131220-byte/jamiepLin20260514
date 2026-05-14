@@ -45,21 +45,7 @@ export function analyzePosture(pose: Pose): UnifiedPostureResult {
   return {
     postureType: primaryPosture,
     detectedPostures: {
-      sitting: {
-        isSitting: false,
-        confidence: 0,
-        backAngle: null,
-        kneeAngle: null,
-        hipAngle: null,
-        isProperPosture: false,
-        postureFeedback: [],
-        scores: {
-          backAngleScore: 0,
-          kneeAngleScore: 0,
-          hipPositionScore: 0,
-          feetPositionScore: 0,
-        },
-      },
+      sitting: sittingResult,
       standing: standingResult,
       lying: lyingResult,
     },
@@ -73,6 +59,14 @@ export function analyzePosture(pose: Pose): UnifiedPostureResult {
  */
 export function getPostureDescription(result: UnifiedPostureResult): string {
   switch (result.primaryPosture) {
+    case PostureType.SITTING:
+      return result.detectedPostures.sitting?.isProperPosture
+        ? "坐姿正確 ✓"
+        : "坐姿需要改進 ⚠";
+    case PostureType.STANDING:
+      return result.detectedPostures.standing?.isProperPosture
+        ? "站姿正確 ✓"
+        : "站姿需要改進 ⚠";
     case PostureType.LYING:
       return result.detectedPostures.lying?.isProperPosture
         ? "躺姿正確 ✓"
@@ -88,7 +82,11 @@ export function getPostureDescription(result: UnifiedPostureResult): string {
 export function getUnifiedFeedback(result: UnifiedPostureResult): string[] {
   const feedback: string[] = [];
 
-  const detectedCount = [result.detectedPostures.lying?.isLying].filter(Boolean).length;
+  const detectedCount = [
+    result.detectedPostures.sitting?.isSitting,
+    result.detectedPostures.standing?.isStanding,
+    result.detectedPostures.lying?.isLying,
+  ].filter(Boolean).length;
 
   if (detectedCount === 0) {
     return ["無法檢測到清晰的姿勢，請調整位置或光線"];
@@ -96,6 +94,12 @@ export function getUnifiedFeedback(result: UnifiedPostureResult): string[] {
 
   // 添加主要姿勢的反饋
   switch (result.primaryPosture) {
+    case PostureType.SITTING:
+      feedback.push(...(result.detectedPostures.sitting?.postureFeedback || []));
+      break;
+    case PostureType.STANDING:
+      feedback.push(...(result.detectedPostures.standing?.postureFeedback || []));
+      break;
     case PostureType.LYING:
       feedback.push(...(result.detectedPostures.lying?.postureFeedback || []));
       break;

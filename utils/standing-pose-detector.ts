@@ -1,8 +1,8 @@
 import {
-    BodyPartIndex,
-    KeyPoint,
-    Pose,
-    StandingPostureResult,
+  BodyPartIndex,
+  KeyPoint,
+  Pose,
+  StandingPostureResult,
 } from "@/types/types";
 import { calculateAngle } from "./geometry";
 
@@ -88,8 +88,9 @@ export function detectStandingPosture(pose: Pose): StandingPostureResult {
     return result;
   }
 
-  const avgShoulderY = [leftShoulder, rightShoulder].filter((point) => point && point.visibility >= 0.2).reduce((sum, point) => sum + point.y, 0) / [leftShoulder, rightShoulder].filter((point) => point && point.visibility >= 0.2).length;
-  const avgShoulderX = [leftShoulder, rightShoulder].filter((point) => point && point.visibility >= 0.2).reduce((sum, point) => sum + point.x, 0) / [leftShoulder, rightShoulder].filter((point) => point && point.visibility >= 0.2).length;
+  const shoulderPoints = [leftShoulder, rightShoulder].filter((point): point is KeyPoint => !!point && point.visibility >= 0.2);
+  const avgShoulderY = shoulderPoints.reduce((sum, point) => sum + point.y, 0) / shoulderPoints.length;
+  const avgShoulderX = shoulderPoints.reduce((sum, point) => sum + point.x, 0) / shoulderPoints.length;
 
   const hipPoints = [leftHip, rightHip].filter((point): point is KeyPoint => !!point && point.visibility >= 0.2);
   const kneePoints = [leftKnee, rightKnee].filter((point): point is KeyPoint => !!point && point.visibility >= 0.2);

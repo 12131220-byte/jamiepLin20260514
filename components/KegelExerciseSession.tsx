@@ -1,5 +1,9 @@
 import { BodyPartIndex, Pose, PostureType } from "@/types/types";
 import { analyzePosture } from "@/utils/pose-analyzer";
+import {
+  detectLegStretchInSittingPose,
+  detectSittingPosture,
+} from "@/utils/sitting-pose-detector";
 import * as Speech from "expo-speech";
 import React, { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -44,20 +48,22 @@ const KegelExerciseSession: React.FC<KegelExerciseSessionProps> = ({
 
   const timerInterval = useRef<NodeJS.Timeout | null>(null);
 
-  // 站姿子狀態（只在站姿模式下使用）
+  // 站姿/坐姿子狀態
   const standingState = useRef<
     "idle" | "awaitingStanding" | "readyForTiptoe" | "holding" | "paused"
+  >("idle");
+  const sittingState = useRef<
+    "idle" | "awaitingSitting" | "readyForLegLift" | "holding" | "paused"
   >("idle");
 
   // 5 秒保持計時器
   const holdTimer = useRef<NodeJS.Timeout | null>(null);
   const [holdSecondsLeft, setHoldSecondsLeft] = useState(0);
   const standingStableFrames = useRef(0);
+  const sittingStableFrames = useRef(0);
+  const sittingLiftStableFrames = useRef(0);
 
-  // 初始化運動
-  useEffect(() => {
-    console.log("[Init] Initializing with props - type:", type, "sets:", sets, "reps:", reps, "restBetweenSets:", restBetweenSets);
-    
+  const stopSessionRuntime = React.useCallback(() => {
     if (timerInterval.current) {
       clearInterval(timerInterval.current);
       timerInterval.current = null;
@@ -66,6 +72,17 @@ const KegelExerciseSession: React.FC<KegelExerciseSessionProps> = ({
       clearInterval(holdTimer.current);
       holdTimer.current = null;
     }
+    standingStableFrames.current = 0;
+    sittingStableFrames.current = 0;
+    sittingLiftStableFrames.current = 0;
+    Speech.stop();
+  }, []);
+
+  // 初始化運動
+  useEffect(() => {
+    console.log("[Init] Initializing with props - type:", type, "sets:", sets, "reps:", reps, "restBetweenSets:", restBetweenSets);
+
+    stopSessionRuntime();
 
     setCurrentSet(1);
     setCurrentRep(1);
@@ -75,20 +92,37 @@ const KegelExerciseSession: React.FC<KegelExerciseSessionProps> = ({
     setRepJustCompleted(false);
     setNextSetReady(false);
     standingStableFrames.current = 0;
+    sittingStableFrames.current = 0;
+    sittingLiftStableFrames.current = 0;
 
-    if (type === PostureType.STANDING) {
-      // 站姿先等待使用者站好
+    if (type === PostureType.STANDING || type === PostureType.SITTING) {
+      // 站姿/坐姿先等待使用者就位
       setState("setup");
-      standingState.current = "awaitingStanding";
-      Speech.speak(
-        `請先站好在鏡頭前，偵測到站姿後會自動開始凱格爾運動，共${sets}組，每組${reps}次，組間休息${restBetweenSets}秒`,
-      );
+      setHoldSecondsLeft(0);
+      if (type === PostureType.STANDING) {
+        standingState.current = "awaitingStanding";
+        sittingState.current = "idle";
+        Speech.speak(
+          `請先站好在鏡頭前，偵測到站姿後會自動開始凱格爾運動，共${sets}組，每組${reps}次，組間休息${restBetweenSets}秒`,
+        );
+      } else {
+        sittingState.current = "awaitingSitting";
+        standingState.current = "idle";
+        Speech.speak(
+          `請先坐好在鏡頭前，系統會先偵測坐姿且確認姿勢穩定，然後才開始坐姿凱格爾。接著請把小腿向前提升，不用抬大腿，並保持五秒，共${sets}組，每組${reps}次，組間休息${restBetweenSets}秒`,
+        );
+      }
     } else {
       setState("exercising");
       standingState.current = "idle";
+      sittingState.current = "idle";
       // 播放開始語音提示
       Speech.speak(`開始${getExerciseTitle()}運動，共${sets}組，每組${reps}次`);
     }
+
+    return () => {
+      stopSessionRuntime();
+    };
   }, [type, sets, reps, restBetweenSets]);
 
   // 監聽 repJustCompleted 來推進組數邏輯（避免陳舊閉包問題）
@@ -227,15 +261,15 @@ const KegelExerciseSession: React.FC<KegelExerciseSessionProps> = ({
 
     if (!leftHip || !rightHip || !leftKnee || !rightKnee || !leftAnkle || !rightAnkle) {
       const visiblePoints = [leftHip, rightHip, leftKnee, rightKnee, leftAnkle, rightAnkle].filter(
-        (point) => point && (typeof point.visibility !== "number" || point.visibility >= 0.2),
+        (point) => point && (typeof point.visibility !== "number" || point.visibility >= 0.15),
       ).length;
 
-      if (visiblePoints < 3) {
+      if (visiblePoints < 2) {
         return false;
       }
     }
 
-    const minVisibility = 0.2;
+    const minVisibility = 0.15;
     const leftChainVisible =
       leftHip && leftKnee && leftAnkle &&
       (typeof leftHip.visibility !== "number" || leftHip.visibility >= minVisibility) &&
@@ -275,8 +309,8 @@ const KegelExerciseSession: React.FC<KegelExerciseSessionProps> = ({
     const anklesBelowKnees = avgAnkleY > avgKneeY;
     const hipToAnkle = Math.abs(avgAnkleY - avgHipY);
 
-    // 基本站姿條件：下肢垂直順序 + 足夠身高跨度
-    return kneesBelowHips && anklesBelowKnees && hipToAnkle > 0.12;
+    // 放寬站姿條件：下肢垂直順序 + 較小的身高跨度
+    return kneesBelowHips && anklesBelowKnees && hipToAnkle > 0.08;
   };
 
   const handlePause = () => {
@@ -290,35 +324,25 @@ const KegelExerciseSession: React.FC<KegelExerciseSessionProps> = ({
 
   const handleComplete = () => {
     setState("completed");
-    if (timerInterval.current) {
-      clearInterval(timerInterval.current);
-      timerInterval.current = null;
-    }
+    stopSessionRuntime();
     Speech.speak("運動已結束");
     onSessionComplete();
   };
 
   const handleCancel = () => {
     setState("cancelled");
-    if (timerInterval.current) {
-      clearInterval(timerInterval.current);
-      timerInterval.current = null;
-    }
-    if (holdTimer.current) {
-      clearInterval(holdTimer.current);
-      holdTimer.current = null;
-    }
+    stopSessionRuntime();
     Speech.speak("運動已取消");
     onSessionCancel();
   };
 
   const handlePoseDetected = (pose: Pose) => {
     if (isPaused) return;
-    if (type === PostureType.STANDING && (state === "resting" || state === "completed" || state === "cancelled")) {
+    if ((type === PostureType.STANDING || type === PostureType.SITTING) && (state === "resting" || state === "completed" || state === "cancelled")) {
       return;
     }
-    // 非站姿模式僅在 exercising 時處理偵測
-    if (type !== PostureType.STANDING && state !== "exercising") return;
+    // 非站姿/坐姿模式僅在 exercising 時處理偵測
+    if (type !== PostureType.STANDING && type !== PostureType.SITTING && state !== "exercising") return;
 
     // 僅處理站姿模式時的自動計數流程
     if (type === PostureType.STANDING) {
@@ -406,6 +430,67 @@ const KegelExerciseSession: React.FC<KegelExerciseSessionProps> = ({
       } catch (e) {
         console.warn("analyzePosture failed", e);
       }
+    } else if (type === PostureType.SITTING) {
+      try {
+        if (sittingState.current === "idle" || sittingState.current === "awaitingSitting") {
+          sittingState.current = "awaitingSitting";
+          const sittingResult = detectSittingPosture(pose);
+          sittingStableFrames.current = sittingResult.isSitting ? sittingStableFrames.current + 1 : 0;
+
+          console.log(
+            "[SittingDetection] isSitting:",
+            sittingResult.isSitting,
+            "isProperPosture:",
+            sittingResult.isProperPosture,
+            "confidence:",
+            sittingResult.confidence,
+            "stableFrames:",
+            sittingStableFrames.current,
+          );
+
+          if (sittingResult.isSitting) {
+            setState("exercising");
+            setCurrentRep(1);
+            sittingState.current = "readyForLegLift";
+            sittingStableFrames.current = 0;
+            Speech.speak(`已偵測到坐姿且姿勢穩定，第 1 組開始，請把小腿向前提升，不用抬大腿，並保持五秒`);
+          }
+
+          return;
+        }
+
+        if (sittingState.current === "readyForLegLift") {
+          const isLegLiftDetected = detectLegStretchInSittingPose(pose);
+          sittingLiftStableFrames.current = isLegLiftDetected ? sittingLiftStableFrames.current + 1 : 0;
+
+          if (isLegLiftDetected) {
+            sittingState.current = "holding";
+            setHoldSecondsLeft(5);
+            Speech.speak("小腿離地了，現在開始倒數五秒");
+            let seconds = 5;
+            if (holdTimer.current) {
+              clearInterval(holdTimer.current);
+              holdTimer.current = null;
+            }
+            holdTimer.current = setInterval(() => {
+              seconds -= 1;
+              setHoldSecondsLeft(seconds);
+              if (seconds <= 0) {
+                if (holdTimer.current) {
+                  clearInterval(holdTimer.current);
+                  holdTimer.current = null;
+                }
+                sittingState.current = "readyForLegLift";
+                sittingLiftStableFrames.current = 0;
+                setRepJustCompleted(true);
+                setHoldSecondsLeft(0);
+              }
+            }, 1000) as unknown as NodeJS.Timeout;
+          }
+        }
+      } catch (e) {
+        console.warn("detect sitting kegel failed", e);
+      }
     } else {
       // 其他姿勢模式的偵測可在此擴充
       console.log("[Kegel Session] Pose detected (non-standing)", pose);
@@ -413,7 +498,7 @@ const KegelExerciseSession: React.FC<KegelExerciseSessionProps> = ({
   };
 
   if (state === "setup") {
-    // 等待使用者站好：顯示相機與提示訊息以便偵測站姿
+    // 等待使用者站好/坐好：顯示相機與提示訊息以便偵測起始姿勢
     return (
       <View style={styles.container}>
         <View style={styles.cameraSection}>
@@ -434,7 +519,9 @@ const KegelExerciseSession: React.FC<KegelExerciseSessionProps> = ({
         <View style={styles.progressSection}>
           <View style={styles.setupMessage}>
             <Text style={{ color: "#000", fontSize: 18, textAlign: "center" }}>
-              請站好於鏡頭前，系統偵測到站姿後將自動開始站姿凱格爾運動。
+              {type === PostureType.SITTING
+                ? "請先坐好於鏡頭前，系統偵測到坐姿後將開始坐姿凱格爾，接著請把小腿向前提升並維持五秒。"
+                : "請站好於鏡頭前，系統偵測到站姿後將自動開始站姿凱格爾運動。"}
             </Text>
           </View>
         </View>

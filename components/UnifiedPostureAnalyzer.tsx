@@ -115,6 +115,7 @@ const UnifiedPostureAnalyzer: React.FC<UnifiedPostureAnalyzerProps> = ({
   const squeezeHipBaseline = useRef<number | null>(null);
   const HIP_SQUEEZE_THRESHOLD = 0.03; // 基線減少超過此值視為夾緊臀部
   const lastGluteReminderAt = useRef<number>(0);
+  const lastSittingReminderAt = useRef<number>(0);
   const configuredKegelSets = exerciseConfig?.sets ?? 1;
   const configuredKegelReps = exerciseConfig?.reps ?? 5;
   const configuredKegelRounds = configuredKegelSets * configuredKegelReps;
@@ -313,7 +314,7 @@ const UnifiedPostureAnalyzer: React.FC<UnifiedPostureAnalyzerProps> = ({
         ankleLiftBaseline.current = null;
       }
 
-      const startMessage = `收到，開始進行${configuredKegelSets}組，每組${configuredKegelReps}次，共${safeRounds}次坐姿凱格爾，現在升直雙腳`;
+      const startMessage = `收到，已偵測到坐姿，開始進行${configuredKegelSets}組，每組${configuredKegelReps}次，共${safeRounds}次坐姿凱格爾，請把小腿向前提升，不用抬大腿，並夾緊臀部，維持五秒`;
       speakText(startMessage);
       lastSpeechTime.current = now;
       lastSpokenFeedback.current = startMessage;
@@ -753,8 +754,57 @@ const UnifiedPostureAnalyzer: React.FC<UnifiedPostureAnalyzerProps> = ({
       resolvedAnalysisResult.primaryPosture === PostureType.SITTING &&
       !!resolvedAnalysisResult.detectedPostures.sitting?.isSitting;
 
+    const preferredInitialPosture = configuredKegelPosture ?? null;
+
     if (!hasStartedStandingKegel.current && !hasStartedSittingKegel.current) {
-      if (isStandingNow) {
+      if (preferredInitialPosture === PostureType.SITTING) {
+        const sittingConf = resolvedAnalysisResult.detectedPostures.sitting?.confidence ?? 0;
+        // 要求坐姿在一段時間內穩定（避免剛進入畫面就誤判）
+        if (isSittingNow && sittingConf >= 0.7) {
+          if (sittingDetectedSince.current === null) {
+            sittingDetectedSince.current = now;
+          }
+
+          // 需持續偵測 1.5 秒才視為穩定坐姿
+          if (now - (sittingDetectedSince.current ?? 0) >= 1500) {
+            if (!isSpeaking.current) {
+              commitSittingKegelRoundCount(configuredKegelRounds);
+              return;
+            }
+          } else {
+            // 尚未穩定，等待更多偵測
+            return;
+          }
+        } else {
+          // 記錄診斷資訊，並在未坐好時提供語音提醒
+          console.log("[Kegel] preferred=SITTING but detection low/conflict", {
+            isSittingNow,
+            sittingConf: sittingConf.toFixed ? sittingConf.toFixed(3) : sittingConf,
+          });
+          sittingDetectedSince.current = null;
+
+          const REMINDER_COOLDOWN = 4000; // ms
+          if (!isSpeaking.current && now - lastSittingReminderAt.current > REMINDER_COOLDOWN) {
+            const reminder = "請坐好在椅子上並確保臀部置於膝蓋上方，雙腳踏實地面";
+            speakText(reminder);
+            lastSittingReminderAt.current = now;
+            lastSpokenFeedback.current = reminder;
+          }
+        }
+      } else if (preferredInitialPosture === PostureType.STANDING) {
+        if (isStandingNow) {
+          if (standingDetectedSince.current === null) {
+            standingDetectedSince.current = now;
+          }
+
+          if (now - standingDetectedSince.current >= 2000 && !isSpeaking.current) {
+            commitStandingKegelRoundCount(configuredKegelRounds);
+            return;
+          }
+        } else {
+          standingDetectedSince.current = null;
+        }
+      } else if (isStandingNow) {
         if (standingDetectedSince.current === null) {
           standingDetectedSince.current = now;
         }
@@ -764,11 +814,7 @@ const UnifiedPostureAnalyzer: React.FC<UnifiedPostureAnalyzerProps> = ({
           return;
         }
       } else if (isSittingNow) {
-        if (sittingDetectedSince.current === null) {
-          sittingDetectedSince.current = now;
-        }
-
-        if (now - sittingDetectedSince.current >= 2000 && !isSpeaking.current) {
+        if (!isSpeaking.current) {
           commitSittingKegelRoundCount(configuredKegelRounds);
           return;
         }
@@ -907,8 +953,8 @@ const UnifiedPostureAnalyzer: React.FC<UnifiedPostureAnalyzerProps> = ({
                       }
                       return 0;
                     }
-                    // 在剩餘 3 秒時播放一次「準備好了嗎」提醒
-                    if (next === 3 && !readyAlertSent && !isSpeaking.current) {
+                    // 在剩餘 10 秒時播放一次「準備好了嗎」提醒
+                    if (next === 10 && !readyAlertSent && !isSpeaking.current) {
                       speakText("準備好了嗎，即將開始");
                       readyAlertSent = true;
                     }
@@ -968,7 +1014,7 @@ const UnifiedPostureAnalyzer: React.FC<UnifiedPostureAnalyzerProps> = ({
           now >= nextKegelCueAt.current &&
           shouldAnnounceNextLeg.current
         ) {
-          const stretchPrompt = "現在升直雙腳";
+          const stretchPrompt = "請把小腿升值並夾緊臀部";
           speakText(stretchPrompt);
           lastSpeechTime.current = now;
           lastSpokenFeedback.current = stretchPrompt;
@@ -1033,7 +1079,8 @@ const UnifiedPostureAnalyzer: React.FC<UnifiedPostureAnalyzerProps> = ({
                   setRestSecondsLeftState(0);
                   currentKegelSet.current = nextSetNum;
                   roundsInCurrentSet.current = 0;
-                  const resumeMsg = `休息結束，第${nextSetNum}組開始，現在升直雙腳`;
+                  const resumeMsg = `休息結束，第${nextSetNum}組開始，請把小腿升值並夾緊臀部`;
+                  const nextMsg = `第${finishedSet}組完成，直接進入第${nextSetNum}組，請把小腿升值並夾緊臀部`;
                   speakText(resumeMsg);
                   // lastLegStretchReminderAt.current 已在 setTimeout 中設定，prepareNextSittingLegRound 不會重置
                   prepareNextSittingLegRound(Date.now());
@@ -1055,8 +1102,8 @@ const UnifiedPostureAnalyzer: React.FC<UnifiedPostureAnalyzerProps> = ({
                       }
                       return 0;
                     }
-                    // 在剩餘 3 秒時播放一次「準備好了嗎」提醒
-                    if (next === 3 && !readyAlertSent && !isSpeaking.current) {
+                    // 在剩餘 10 秒時播放一次「準備好了嗎」提醒
+                    if (next === 10 && !readyAlertSent && !isSpeaking.current) {
                       speakText("10秒後開始下一組凱格爾運動");
                       readyAlertSent = true;
                     }

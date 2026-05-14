@@ -1,13 +1,13 @@
 import { PostureType } from "@/types/types";
 import React, { useState } from "react";
 import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
+    Modal,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
 } from "react-native";
 
 export interface KegelExerciseConfig {
@@ -35,6 +35,19 @@ const KEGEL_EXERCISES = [
       "✓ 鍛鍊臀肌和骨盆底肌肉",
       "✓ 改善身體平衡",
       "✓ 增強腿部力量",
+    ],
+  },
+  {
+    type: PostureType.SITTING,
+    title: "坐姿凱格爾",
+    description: "把小腿向前提升、夾緊臀部",
+    icon: "🪑",
+    color: "#C2410C",
+    lightColor: "#FFF7ED",
+    details: [
+      "✓ 先確認坐姿穩定",
+      "✓ 把小腿向前提升後維持 5 秒",
+      "✓ 語音倒數引導收縮節奏",
     ],
   },
 ];
@@ -106,7 +119,7 @@ const KegelExerciseSelector: React.FC<KegelExerciseSelectorProps> = ({
           {step === "select" ? (
             <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
               <Text style={styles.sectionHint}>
-                點選站姿凱格爾，進入站姿偵測與訓練流程
+                點選任一動作，進入對應的偵測與訓練流程
               </Text>
 
               {KEGEL_EXERCISES.map((exercise) => (
@@ -141,7 +154,7 @@ const KegelExerciseSelector: React.FC<KegelExerciseSelectorProps> = ({
               <View style={styles.tipCard}>
                 <Text style={styles.tipTitle}>💡 貼士</Text>
                 <Text style={styles.tipText}>
-                  目前僅提供站姿凱格爾訓練，流程會先偵測站姿，再引導你墊腳尖與夾緊臀部。
+                  站姿會先偵測站好再墊腳尖，坐姿會先確認坐姿再把小腿向前提升並夾緊臀部。
                 </Text>
               </View>
             </ScrollView>
